@@ -28,6 +28,10 @@ interface Acquisition {
   spacing_between_slices_mm: number | null;
   transfer_syntax: string | null;
   private_element_count: number;
+  recovered_frames?: boolean;
+  pixel_preview_unavailable?: boolean;
+  jpeg2000_preview?: boolean;
+  zeiss_oct?: boolean;
 }
 
 const eyeLabels = { OD: "OD (right eye)", OS: "OS (left eye)", OU: "OU (both eyes)" };
@@ -168,8 +172,9 @@ function App() {
   }
 
   const isOct = scan?.modality_code === "OPT";
-  const hasOctGeometry = isOct;
-  const canViewVolume = isOct;
+  // Zeiss exports can lack a usable modality, but the backend identifies their OCT B-scans.
+  const hasOctGeometry = isOct || Boolean(scan?.zeiss_oct);
+  const canViewVolume = isOct || Boolean(scan?.jpeg2000_preview && scan.dimensions.frames > 2);
   const rowSpacing = scan?.row_spacing_mm;
   const columnSpacing = scan?.column_spacing_mm;
   const physicalAspect = scan && hasOctGeometry && rowSpacing && columnSpacing
@@ -227,7 +232,9 @@ function App() {
 
   function imageOption(index: number) {
     const item = scans[index];
-    const name = imageName(item.modality_code);
+    const name = item.pixel_preview_unavailable ? `DICOM ${item.dimensions.frames > 1 ? "stack" : "image"} (preview unavailable)`
+      : item.zeiss_oct ? (item.dimensions.frames > 1 ? "Zeiss OCT stack" : "Zeiss OCT image")
+      : item.jpeg2000_preview ? (item.dimensions.frames > 2 ? "Recovered DICOM stack" : "JPEG 2000 image") : imageName(item.modality_code);
     return <option key={index} value={index}>
       {index + 1}. {name}{item.eye ? ` · ${eyeLabels[item.eye]}` : ""} · {item.dimensions.width} × {item.dimensions.height}
       {item.dimensions.frames > 1 ? ` · ${item.dimensions.frames} frames` : ""}
@@ -237,7 +244,7 @@ function App() {
 
   const fields = scan ? [
     ["Image dimensions", `${scan.dimensions.width} × ${scan.dimensions.height} px`],
-    ["Frames", scan.dimensions.frames],
+    ["Frames", scan.recovered_frames ? `${scan.dimensions.frames} (recovered)` : scan.dimensions.frames],
     ["DICOM modality", scan.modality_code ?? "Unavailable"],
     [hasOctGeometry ? "Lateral pixel spacing (columns)" : "Column pixel spacing", micrometers(scan.column_spacing_mm)],
     [hasOctGeometry ? "Depth pixel spacing (rows)" : "Row pixel spacing", micrometers(scan.row_spacing_mm)],
@@ -321,7 +328,7 @@ function App() {
                   const group = patientGroups[next];
                   if (group && !group.images.includes(selected)
                       && !group.raw_records?.includes(selected - scans.length)) {
-                    const firstImage = group.images[0];
+                    const firstImage = group.images.find((index) => !scans[index].pixel_preview_unavailable) ?? group.images[0];
                     selectImage(firstImage ?? scans.length + (group.raw_records?.[0] ?? 0));
                   }
                 }}>
@@ -337,7 +344,7 @@ function App() {
             <div className="archive-counts">
               <p>{recordCount} DICOM records · {scans.length} images · {rawRecords.length} raw records</p>
               {selectedPatient && <span id="patient-preview-count">
-                {selectedPatient.images.length} images · {visibleRawRecords.length} raw records
+                {selectedPatient.images.filter((index) => !scans[index].pixel_preview_unavailable).length} of {selectedPatient.images.length} previews available · {visibleRawRecords.length} raw records
               </span>}
             </div>
             {hasRecordMenu && <select id="archive-image" value={selected} onChange={(event) => selectImage(Number(event.target.value))}>
@@ -371,7 +378,7 @@ function App() {
                 onClick={() => setShowFundus((shown) => !shown)}>
                 {showFundus ? "Hide fundus" : "Show fundus"}
               </button>}
-              {!(selectedSeries && showMpr)
+              {!(selectedSeries && showMpr) && !scan.pixel_preview_unavailable
                 && <SaveImage capture={capture} name={`oct-image-${selected + 1}`} />}
               {focused && view3d && <div className="fullscreen-volume-controls" ref={setVolumeToolbar} />}
               <button type="button" className={focused ? "fullscreen-exit" : undefined}
@@ -399,7 +406,9 @@ function App() {
             label="MRI slice" />
           : scan && (view3d ? <Suspense fallback={<p role="status">Loading 3D viewer…</p>}>
             <VolumeViewer key={`${importId}/${selected}`} toolbar={focused ? volumeToolbar : null} capture={capture} source={apiUrl(`/api/v1/import/${importId}/images/${selected}/volume`)} />
-          </Suspense> : <DicomViewer key={`${importId}/${selected}`}
+          </Suspense> : scan.pixel_preview_unavailable ? <div className="viewport dicom-viewport">
+            <p>Pixel preview unavailable. The stored pixel data could not be decoded. Acquisition information is below.</p>
+          </div> : <DicomViewer key={`${importId}/${selected}`}
             source={apiUrl(`/api/v1/import/${importId}/images/${selected}/frames`)}
             count={scan.dimensions.frames}
             capture={capture}
