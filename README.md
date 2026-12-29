@@ -1,8 +1,6 @@
 # OCT Viewer (website version)
 
-
-GitHub Pages address once deployed: [OCT Viewer](https://bharathampo.github.io/OCT-Viewer/).
-
+[Open the live OCT Viewer](https://bharathampo.github.io/OCT-Viewer/)
 
 ## Run the local DICOM backend
 
