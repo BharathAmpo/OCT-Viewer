@@ -6,11 +6,11 @@ const CHECK_EVERY_MS = 5000;
 type State = "checking" | "connected" | "ask" | "blocked" | "refused" | "missing";
 
 const hints: Record<Exclude<State, "connected">, string> = {
-  checking: "",
+  checking: "Checking…",
   ask: "Start it, then press Connect.",
   blocked: "Your browser is blocking the connection. Allow local network access in this site's settings.",
   refused: "One is running but does not accept this site. Restart it with the command in the README.",
-  missing: "Not connected.",
+  missing: "No answer from this computer. Check that the backend is running here, then press Connect and choose Allow. Safari is not supported.",
 };
 
 async function permission(): Promise<PermissionState | undefined> {
@@ -42,13 +42,22 @@ async function probe(origin: string): Promise<State> {
 export function BackendStatus({ origin }: { origin: string }) {
   const [state, setState] = useState<State>("checking");
   const busy = useRef(false);
+  const connected = useRef(false);
   const check = useCallback(async (clicked: boolean) => {
     if (busy.current) return;
     busy.current = true;
     try {
-      // Only a click may open the browser's permission prompt.
-      const waiting = !clicked && await permission() === "prompt";
-      setState(waiting ? "ask" : await probe(origin));
+      // Only a click may open the browser's permission prompt. After a connection has worked,
+      // checking again opens none, even in browsers that still report the permission as unanswered.
+      if (!clicked && !connected.current && await permission() === "prompt") {
+        // Keep showing how the last attempt ended.
+        setState((shown) => shown === "checking" ? "ask" : shown);
+        return;
+      }
+      if (clicked) setState("checking");
+      const result = await probe(origin);
+      connected.current = result === "connected";
+      setState(result);
     } finally {
       busy.current = false;
     }
@@ -68,7 +77,7 @@ export function BackendStatus({ origin }: { origin: string }) {
   return <p role="status" className="backend-status">
     {state === "connected" ? <span className="backend-connected">Connected</span> : <>
       DICOM needs the <a href={SETUP_URL}>local backend</a>. {hints[state]}{" "}
-      {state === "ask" && <button type="button" onClick={() => void check(true)}>Connect</button>}
+      {state !== "checking" && <button type="button" onClick={() => void check(true)}>Connect</button>}
     </>}
   </p>;
 }
